@@ -2,6 +2,8 @@
 name = "logistics-sla-leak-detector"
 version = "0.1.0"
 description = "Leakage-safe SLA breach prediction across relational logistics tables"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "lightgbm>=4.5",
