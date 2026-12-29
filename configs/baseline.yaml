@@ -1,0 +1,50 @@
+random_seed: 42
+prediction_horizon_hours: 6
+
+paths:
+  raw_dir: data/raw
+  leaky_dir: data/leaky        # written by `generate --inject-leak`
+  artifacts_dir: artifacts
+  reports_dir: reports
+
+generator:
+  n_shipments: 10000
+  start_date: 2026-01-01 00:00:00
+  n_days: 90
+
+split:
+  # train: created_at < train_end | valid: [train_end, valid_end) | test: >= valid_end
+  train_end: 2026-03-02 00:00:00
+  valid_end: 2026-03-17 00:00:00
+  # Rows this close to the end of train/valid are dropped: their outcome was not known yet.
+  embargo_hours: 96
+  group_columns: [customer_id, origin_hub_id]
+  n_group_folds: 5
+
+audit:
+  auc_threshold: 0.90          # a single feature at or above this is treated as a leak
+  warn_auc_threshold: 0.70     # at or above this it is reported for review, without failing
+  group_overlap_rate: 0.80     # share of test rows whose entity was seen in train
+  cold_start_rate: 0.05        # share of test rows whose entity was NOT seen in train
+
+evaluation:
+  min_route_rows: 15           # routes with fewer test rows are not ranked
+  n_worst_routes: 10
+
+model:
+  num_boost_round: 600
+  early_stopping_rounds: 50
+  params:
+    objective: binary
+    metric: binary_logloss
+    learning_rate: 0.03
+    num_leaves: 15
+    min_data_in_leaf: 40
+    feature_fraction: 0.8
+    bagging_fraction: 0.8
+    bagging_freq: 1
+    lambda_l2: 1.0
+    deterministic: true
+    force_row_wise: true
+    num_threads: 1
+    verbosity: -1

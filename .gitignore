@@ -1,0 +1,19 @@
+# Data and model artifacts
+data/*
+!data/.gitkeep
+artifacts/
+*.parquet
+
+# Python caches and builds
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Virtual environments
+.venv/
+venv/
