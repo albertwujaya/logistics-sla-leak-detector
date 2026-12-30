@@ -7,13 +7,14 @@ import polars as pl
 from sla_detector.audit.leakage import WARN, Finding, audit_failed, audit_features, audit_sources
 from sla_detector.audit.overlap import OverlapResult, compute_overlap
 from sla_detector.config import Config
-from sla_detector.features.pipeline import FEATURES, collect_features
+from sla_detector.features.pipeline import FEATURES, collect_features, drop_unscorable
 from sla_detector.models.split import temporal_split
 from sla_detector.reporting import md_table
 
 
 @dataclass(frozen=True)
 class AuditResult:
+    excluded: dict[str, int]
     sources: list[Finding]
     features: list[Finding]
     feature_aucs: dict[str, float]
@@ -22,10 +23,12 @@ class AuditResult:
 
 def run_audit(tables: dict[str, pl.LazyFrame], cfg: Config) -> AuditResult:
     horizon = cfg.prediction_horizon_hours
+    tables, excluded = drop_unscorable(tables, horizon)
     matrix = collect_features(tables, horizon)
     features, aucs = audit_features(matrix, FEATURES, cfg.audit)
     split = temporal_split(matrix, cfg.split)
     return AuditResult(
+        excluded=excluded,
         sources=audit_sources(tables, horizon, cfg.audit),
         features=features,
         feature_aucs=aucs,
@@ -59,10 +62,12 @@ def render_audit(result: AuditResult, cfg: Config, dataset: str) -> str:
         )
         for o in result.overlap
     ]
+    excluded = ", ".join(f"{count:,} {why}" for why, count in result.excluded.items())
     return f"""# Leakage & Overlap Audit
 
 - Dataset: `{dataset}`
 - Prediction cutoff: `created_at` + {cfg.prediction_horizon_hours}h
+- Shipments left out: {excluded}
 - **Source tables: {verdict(result.sources)}** (what a naive join would leak)
 - **Feature matrix: {verdict(result.features)}** (what the model sees)
 

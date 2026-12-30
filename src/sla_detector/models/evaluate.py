@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
-from sklearn.metrics import average_precision_score, brier_score_loss, f1_score, roc_auc_score
+from sklearn.metrics import (
+    accuracy_score,
+    average_precision_score,
+    brier_score_loss,
+    f1_score,
+    roc_auc_score,
+)
 
 from sla_detector.config import Config
 from sla_detector.data.schema import TARGET
@@ -16,16 +22,20 @@ from sla_detector.reporting import md_table
 if TYPE_CHECKING:
     from sla_detector.models.train import TrainedModel
 
-METRICS = ["roc_auc", "pr_auc", "f1", "brier"]
-_HEADERS = ["Rows", "Breach rate", "ROC-AUC", "PR-AUC", "F1", "Brier"]
+METRICS = ["accuracy", "roc_auc", "pr_auc", "f1", "brier"]
+_HEADERS = ["Rows", "Breach rate", "Accuracy", "ROC-AUC", "PR-AUC", "F1", "Brier"]
 
 
 def compute_metrics(
     y_true: np.ndarray, y_prob: np.ndarray, threshold: float
 ) -> dict[str, float | None]:
-    """The four metrics. Ranking metrics are None when only one class is present."""
+    """Ranking metrics are None when only one class is present.
+
+    F1 uses the tuned `threshold`; accuracy uses 0.5, where it peaks for calibrated scores.
+    """
     both_classes = 0 < y_true.sum() < len(y_true)
     return {
+        "accuracy": float(accuracy_score(y_true, y_prob >= 0.5)),
         "roc_auc": float(roc_auc_score(y_true, y_prob)) if both_classes else None,
         "pr_auc": float(average_precision_score(y_true, y_prob)) if both_classes else None,
         "f1": float(f1_score(y_true, y_prob >= threshold, zero_division=0)),
@@ -62,7 +72,13 @@ def render_evaluation(model: TrainedModel, test: pl.DataFrame, cfg: Config) -> s
     base_rate = float(y_true.mean())
     overall = compute_metrics(y_true, scored["y_prob"].to_numpy(), model.threshold)
     # No-skill reference: predict the test base rate for every shipment.
-    no_skill = [0.5, base_rate, 2 * base_rate / (1 + base_rate), base_rate * (1 - base_rate)]
+    no_skill = [
+        max(base_rate, 1 - base_rate),
+        0.5,
+        base_rate,
+        2 * base_rate / (1 + base_rate),
+        base_rate * (1 - base_rate),
+    ]
 
     routes = slice_metrics(scored, ["origin_hub_id", "dest_hub_id"], model.threshold)
     ranked = routes.filter(pl.col("rows") >= cfg.evaluation.min_route_rows)
@@ -79,9 +95,11 @@ def render_evaluation(model: TrainedModel, test: pl.DataFrame, cfg: Config) -> s
 
 ## Global metrics
 
+Accuracy counts a shipment as late from a probability of 0.5. F1 uses the decision threshold.
+
 {
         md_table(
-            ["Set", "ROC-AUC", "PR-AUC", "F1", "Brier"],
+            ["Set", "Accuracy", "ROC-AUC", "PR-AUC", "F1", "Brier"],
             [
                 ("**Test**", *(overall[m] for m in METRICS)),
                 ("Validation (used for tuning)", *(model.valid_metrics[m] for m in METRICS)),

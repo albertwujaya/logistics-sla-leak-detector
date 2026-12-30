@@ -25,6 +25,7 @@ NUMERIC_FEATURES = [
     "total_distance_km",
     "planned_transit_hours",
     "sla_slack_hours",
+    "slack_after_scans_hours",
     "n_scans",
     "n_departures",
     "dwell_minutes_sum",
@@ -48,6 +49,29 @@ META_COLUMNS = [
 
 def with_cutoff(shipments: pl.LazyFrame, horizon_hours: float) -> pl.LazyFrame:
     return shipments.with_columns(cutoff_ts=pl.col("created_at") + timedelta(hours=horizon_hours))
+
+
+def drop_unscorable(
+    tables: dict[str, pl.LazyFrame], horizon_hours: float
+) -> tuple[dict[str, pl.LazyFrame], dict[str, int]]:
+    """Remove shipments that cannot be scored, with their child rows, and count them.
+
+    Without an outcome there is nothing to learn or measure. If delivery came before the cutoff,
+    the outcome was already known when the prediction would have been made.
+    """
+    shipments = with_cutoff(tables["shipments"], horizon_hours)
+    no_outcome = pl.col(TARGET).is_null()
+    too_early = ~no_outcome & (pl.col("delivered_at") < pl.col("cutoff_ts")).fill_null(False)
+    counts = shipments.select(
+        no_outcome.sum().alias("no outcome yet"),
+        too_early.sum().alias("delivered before the cutoff"),
+    ).collect()
+    excluded = shipments.filter(no_outcome | too_early).select("shipment_id")
+    kept = {
+        name: table if name == "hubs" else table.join(excluded, on="shipment_id", how="anti")
+        for name, table in tables.items()
+    }
+    return kept, counts.row(0, named=True)
 
 
 def before_cutoff(records: pl.LazyFrame, cutoffs: pl.LazyFrame, ts_column: str) -> pl.LazyFrame:
@@ -128,6 +152,11 @@ def build_features(tables: dict[str, pl.LazyFrame], horizon_hours: float) -> pl.
             / timedelta(hours=1),
         )
         .with_columns(sla_slack_hours=pl.col("promised_hours") - pl.col("planned_transit_hours"))
+        .with_columns(
+            # Slack minus the time already used up by the last scan before the cutoff.
+            slack_after_scans_hours=pl.col("sla_slack_hours")
+            - (horizon_hours - pl.col("hours_since_last_scan"))
+        )
         .select(META_COLUMNS + FEATURES)
         .sort("created_at", "shipment_id")
     )

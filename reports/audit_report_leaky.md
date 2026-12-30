@@ -2,8 +2,9 @@
 
 - Dataset: `data/leaky`
 - Prediction cutoff: `created_at` + 6h
+- Shipments left out: 0 no outcome yet, 0 delivered before the cutoff
 - **Source tables: FAIL (1 to review)** (what a naive join would leak)
-- **Feature matrix: PASS (1 to review)** (what the model sees)
+- **Feature matrix: PASS (2 to review)** (what the model sees)
 
 ## Source tables
 
@@ -24,18 +25,20 @@ that exist by design and must stay out of the features.
 
 ## Feature matrix
 
-Checked 23 features for timestamps at or after `cutoff_ts`, post-outcome
+Checked 24 features for timestamps at or after `cutoff_ts`, post-outcome
 names, and single-feature AUC (`WARN` from 0.70, `LEAK` from
 0.90). A strong but legitimate feature can also trigger a `WARN`.
 
 | Severity | Check | Column | Detail |
 | --- | --- | --- | --- |
 | WARN | suspicious_auc | `features.sla_slack_hours` | single-feature AUC 0.774 >= 0.70 |
+| WARN | suspicious_auc | `features.slack_after_scans_hours` | single-feature AUC 0.811 >= 0.70 |
 
 Strongest single features:
 
 | Feature | AUC |
 | --- | --- |
+| `slack_after_scans_hours` | 0.811 |
 | `sla_slack_hours` | 0.774 |
 | `courier_id` | 0.624 |
 | `promised_hours` | 0.616 |
@@ -45,7 +48,6 @@ Strongest single features:
 | `origin_hub_id` | 0.592 |
 | `total_distance_km` | 0.591 |
 | `dwell_minutes_sum` | 0.585 |
-| `origin_throughput_limit` | 0.580 |
 
 ## Train/test entity overlap (temporal split)
 

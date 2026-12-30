@@ -19,8 +19,8 @@ from sla_detector.models.split import TemporalSplit, group_kfold_split
 
 def training_settings(cfg: Config) -> dict[str, Any]:
     """Every setting that shapes the data or the model, in the form JSON gives back."""
-    keys = ("random_seed", "prediction_horizon_hours", "generator", "split", "model")
-    settings = asdict(cfg)
+    keys = ("random_seed", "prediction_horizon_hours", "generator", "split", "model", "features")
+    settings = asdict(cfg) | {"features": FEATURES}
     return json.loads(json.dumps({key: settings[key] for key in keys}, default=str))
 
 

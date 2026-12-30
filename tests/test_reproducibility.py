@@ -66,6 +66,7 @@ def test_metrics_on_known_values():
     y = np.array([0, 0, 1, 1])
     metrics = compute_metrics(y, np.array([0.1, 0.6, 0.4, 0.9]), 0.5)
     assert metrics["roc_auc"] == 0.75
+    assert metrics["accuracy"] == 0.5
     assert metrics["f1"] == 0.5
     assert metrics["brier"] == pytest.approx((0.01 + 0.36 + 0.36 + 0.01) / 4)
     assert compute_metrics(np.zeros(4), np.full(4, 0.2), 0.5)["roc_auc"] is None

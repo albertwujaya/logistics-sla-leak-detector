@@ -31,14 +31,14 @@ class Finding:
 def single_feature_auc(frame: pl.DataFrame, column: str) -> float:
     """Direction-free AUC of one column against the target.
 
-    Nulls rank below every value, so a leak through missingness is caught too. Strings are
+    Nulls and NaN rank below every value, so a leak through missingness is caught too. Strings are
     replaced by their in-sample breach rate.
     shortcut: that rate overfits with many levels, use out-of-fold rates past ~100 levels.
     """
     values = pl.col(column)
     if frame.schema[column] == pl.String:
         values = pl.col(TARGET).mean().over(column)
-    scores = frame.select(values.cast(pl.Float64).alias("x")).to_series()
+    scores = frame.select(values.cast(pl.Float64).fill_nan(None).alias("x")).to_series()
     lowest = scores.min()
     auc = roc_auc_score(frame[TARGET], scores.fill_null(0.0 if lowest is None else lowest - 1))
     return float(max(auc, 1 - auc))

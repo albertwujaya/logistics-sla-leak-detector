@@ -3,14 +3,15 @@
 from pathlib import Path
 from typing import Annotated
 
+import polars as pl
 import typer
 
 from sla_detector.audit.leakage import BLOCKING, audit_failed, audit_features
 from sla_detector.audit.report import render_audit, run_audit, verdict
-from sla_detector.config import load_config
+from sla_detector.config import Config, load_config
 from sla_detector.data.schema import load_tables
 from sla_detector.data.synthetic import generate_tables, write_tables
-from sla_detector.features.pipeline import FEATURES, collect_features
+from sla_detector.features.pipeline import FEATURES, collect_features, drop_unscorable
 from sla_detector.models.evaluate import render_evaluation
 from sla_detector.models.split import temporal_split
 from sla_detector.models.train import TrainedModel, train_model
@@ -25,6 +26,15 @@ def _write_report(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     typer.echo(f"Report: {path}")
+
+
+def _load_matrix(cfg: Config) -> pl.DataFrame:
+    horizon = cfg.prediction_horizon_hours
+    tables, excluded = drop_unscorable(load_tables(cfg.paths.raw_dir), horizon)
+    for why, count in excluded.items():
+        if count:
+            typer.echo(f"Left out {count:,} shipments: {why}")
+    return collect_features(tables, horizon)
 
 
 @app.command()
@@ -66,7 +76,7 @@ def audit(
 def train(config: ConfigPath = DEFAULT_CONFIG) -> None:
     """Train the baseline model. Exits with 1, training nothing, if the feature audit fails."""
     cfg = load_config(config)
-    matrix = collect_features(load_tables(cfg.paths.raw_dir), cfg.prediction_horizon_hours)
+    matrix = _load_matrix(cfg)
     findings, _ = audit_features(matrix, FEATURES, cfg.audit)
     if audit_failed(findings):
         for f in findings:
@@ -90,7 +100,7 @@ def evaluate(config: ConfigPath = DEFAULT_CONFIG) -> None:
     """Score the saved model on the test period. Refuses a model trained with other settings."""
     cfg = load_config(config)
     model = TrainedModel.load(cfg.paths.artifacts_dir, cfg)
-    matrix = collect_features(load_tables(cfg.paths.raw_dir), cfg.prediction_horizon_hours)
+    matrix = _load_matrix(cfg)
     test = temporal_split(matrix, cfg.split).test
     _write_report(cfg.paths.reports_dir / "eval_report.md", render_evaluation(model, test, cfg))
 

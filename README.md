@@ -64,10 +64,13 @@ the late scans and never reads the penalty columns.
 
 LightGBM on the last two weeks of synthetic data (1,651 shipments, 21.4% late):
 
-| | ROC-AUC | PR-AUC | F1 | Brier |
-| --- | --- | --- | --- | --- |
-| Model | 0.936 | 0.824 | 0.730 | 0.080 |
-| No-skill reference | 0.500 | 0.214 | 0.353 | 0.168 |
+| | Accuracy | ROC-AUC | PR-AUC | F1 | Brier |
+| --- | --- | --- | --- | --- | --- |
+| Model | 0.890 | 0.935 | 0.827 | 0.724 | 0.080 |
+| No-skill reference | 0.786 | 0.500 | 0.214 | 0.353 | 0.168 |
+
+About 89% accuracy is the ceiling for this dataset. The generator adds random delays after the
+prediction is made, so even a model that knew its exact rules would not do better.
 
 These numbers show that the pipeline works. They reflect how predictable the synthetic data is and
 **say nothing about performance on real shipments**. Results by region, courier and route are in
@@ -75,8 +78,9 @@ These numbers show that the pipeline works. They reflect how predictable the syn
 
 ## Limits
 
-- Shipments that are not delivered yet, and `NaN` values, crash the audit.
-- Shipments delivered before the 6-hour cutoff are still scored, although their outcome is known.
+- Shipments without an outcome, or delivered before the 6-hour cutoff, are left out and counted. Set
+  `is_sla_breach` to 1 for overdue shipments still in transit, or the late ones will be
+  under-represented.
 - The source table audit always fails on real tables that contain rows after the cutoff. The feature
   matrix verdict is the one to rely on.
 - Each column is scored on its own, so a leak spread over several weak columns can be missed.

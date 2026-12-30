@@ -8,8 +8,9 @@ from typer.testing import CliRunner
 
 from sla_detector import cli
 from sla_detector.audit.leakage import audit_failed, audit_features, audit_sources
+from sla_detector.audit.report import render_audit, run_audit
 from sla_detector.data.schema import TARGET
-from sla_detector.features.pipeline import FEATURES, META_COLUMNS, collect_features
+from sla_detector.features.pipeline import FEATURES, META_COLUMNS, collect_features, drop_unscorable
 
 
 def leaks(findings):
@@ -21,8 +22,11 @@ def test_clean_pipeline_passes_every_check(clean_tables, matrix, cfg):
     features, _ = audit_features(matrix, FEATURES, cfg.audit)
     assert not audit_failed(sources)
     assert not audit_failed(features)
-    # The strongest legitimate feature is worth a look, but must not fail the audit.
-    assert [(f.severity, f.column) for f in features] == [("WARN", "features.sla_slack_hours")]
+    # The strongest legitimate features are worth a look, but must not fail the audit.
+    assert {(f.severity, f.column) for f in features} == {
+        ("WARN", "features.sla_slack_hours"),
+        ("WARN", "features.slack_after_scans_hours"),
+    }
 
 
 def test_auditor_catches_both_injected_leaks(leaky_tables, cfg):
@@ -151,6 +155,46 @@ def test_uncheckable_features_fail_the_audit(matrix, cfg, change, check):
     findings, _ = audit_features(matrix.with_columns(**change), FEATURES, cfg.audit)
     assert ("UNCHECKED", check) in {(f.severity, f.check) for f in findings}
     assert audit_failed(findings)
+
+
+def test_nan_is_treated_as_missing(matrix, clean_tables, cfg):
+    some_nan = pl.when(pl.int_range(pl.len()) % 5 == 0).then(float("nan")).otherwise("weight_kg")
+    findings, aucs = audit_features(matrix.with_columns(weight_kg=some_nan), FEATURES, cfg.audit)
+    assert not audit_failed(findings)
+    assert 0.5 <= aucs["weight_kg"] < 0.7
+    invoices = clean_tables["invoices"].with_columns(weight_kg=some_nan)
+    result = run_audit({**clean_tables, "invoices": invoices}, cfg)
+    assert not audit_failed(result.sources + result.features)
+
+
+def test_unscorable_shipments_are_left_out_and_counted(clean_tables, cfg):
+    row = pl.int_range(pl.len())
+    created = pl.col("created_at")
+    horizon = timedelta(hours=cfg.prediction_horizon_hours)
+    shipments = clean_tables["shipments"].with_columns(
+        # 0-9 in transit, 10-14 delivered early, 15 exactly at the cutoff (kept),
+        # 16 overdue but not delivered, so already known to be late (kept).
+        pl.when(row < 10).then(None).otherwise(TARGET).alias(TARGET),
+        pl.when((row < 10) | (row == 16))
+        .then(None)
+        .when(row < 15)
+        .then(created + horizon - timedelta(microseconds=1))
+        .when(row == 15)
+        .then(created + horizon)
+        .otherwise("delivered_at")
+        .alias("delivered_at"),
+    )
+    tables = {**clean_tables, "shipments": shipments}
+    ids = shipments.collect()["shipment_id"]
+    kept, counts = drop_unscorable(tables, cfg.prediction_horizon_hours)
+    assert counts == {"no outcome yet": 10, "delivered before the cutoff": 5}
+    assert set(kept["shipments"].collect()["shipment_id"]) == set(ids[15:])
+    for child in ("scan_events", "route_segments", "invoices"):
+        assert not set(kept[child].collect()["shipment_id"]) & set(ids[:15])
+
+    result = run_audit(tables, cfg)
+    assert not audit_failed(result.sources + result.features)
+    assert "10 no outcome yet, 5 delivered before the cutoff" in render_audit(result, cfg, "x")
 
 
 def test_train_refuses_leaky_features(matrix, clean_tables, config_path, tmp_path, monkeypatch):
